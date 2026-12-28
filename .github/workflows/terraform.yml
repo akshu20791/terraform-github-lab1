@@ -1,83 +1,223 @@
 
-name: Terraform Deployment
+name: Enterprise Terraform CI-CD Simulation
 
 on:
-  push:
-    branches:
-      - master
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Select deployment environment
+        type: choice
+        options:
+          - development
+          - testing
+          - production
+        required: true
+
+      vm_size:
+        description: Select VM size
+        type: choice
+        options:
+          - Standard_B2s
+          - Standard_D2s_v5
+          - Standard_E4s_v5
+        required: true
+
+      region:
+        description: Select Azure region
+        type: choice
+        options:
+          - eastus
+          - centralus
+          - westus
+        required: true
+
+      public_ip:
+        description: Should the VM have a public IP?
+        type: choice
+        options:
+          - "no"
+          - "yes"
+        required: true
+
+      owner:
+        description: Resource owner
+        type: string
+        required: true
+
+      cost_center:
+        description: Cost center
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 jobs:
 
-  plan:
-    name: Terraform Plan
+  validate-policy:
+    name: Validation and Policy Checks
     runs-on: ubuntu-latest
 
-    permissions:
-      contents: read
-      id-token: write
+    steps:
+      - name: Display Deployment Request
+        run: |
+          echo "=================================="
+          echo "DEPLOYMENT REQUEST"
+          echo "=================================="
+          echo "Environment: $ENVIRONMENT"
+          echo "VM Size: $VM_SIZE"
+          echo "Region: $REGION"
+          echo "Public IP: $PUBLIC_IP"
+          echo "Owner: $OWNER"
+          echo "Cost Center: $COST_CENTER"
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          VM_SIZE: ${{ inputs.vm_size }}
+          REGION: ${{ inputs.region }}
+          PUBLIC_IP: ${{ inputs.public_ip }}
+          OWNER: ${{ inputs.owner }}
+          COST_CENTER: ${{ inputs.cost_center }}
+
+      - name: Validate Required Tags
+        env:
+          OWNER: ${{ inputs.owner }}
+          COST_CENTER: ${{ inputs.cost_center }}
+        run: |
+          if [[ -z "$OWNER" || -z "$COST_CENTER" ]]; then
+            echo "ERROR: Owner and Cost Center tags are mandatory"
+            exit 1
+          fi
+
+          echo "Required tag validation passed"
+
+      - name: Enforce VM Size Policy
+        env:
+          VM_SIZE: ${{ inputs.vm_size }}
+        run: |
+          case "$VM_SIZE" in
+            Standard_B2s|Standard_D2s_v5)
+              echo "VM size policy passed"
+              ;;
+            *)
+              echo "POLICY DENIED: VM size is not approved"
+              exit 1
+              ;;
+          esac
+
+      - name: Enforce Region Policy
+        env:
+          REGION: ${{ inputs.region }}
+        run: |
+          if [[ "$REGION" != "eastus" && "$REGION" != "centralus" ]]; then
+            echo "POLICY DENIED: Region is not approved"
+            exit 1
+          fi
+
+          echo "Region policy passed"
+
+      - name: Production Security Policy
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          PUBLIC_IP: ${{ inputs.public_ip }}
+        run: |
+          if [[ "$ENVIRONMENT" == "production" && "$PUBLIC_IP" == "yes" ]]; then
+            echo "POLICY DENIED: Public IP is not allowed in Production"
+            exit 1
+          fi
+
+          echo "Production security policy passed"
+
+  terraform-plan:
+    name: Terraform Plan Simulation
+    needs: validate-policy
+    runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - name: Generate Deployment Plan
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          VM_SIZE: ${{ inputs.vm_size }}
+          REGION: ${{ inputs.region }}
+          PUBLIC_IP: ${{ inputs.public_ip }}
+          OWNER: ${{ inputs.owner }}
+          COST_CENTER: ${{ inputs.cost_center }}
+        run: |
+          echo "Generating simulated Terraform plan..."
 
-      - name: Install Terraform
-        uses: hashicorp/setup-terraform@v3
+          cat > deployment-plan.txt <<EOF
+          ENTERPRISE TERRAFORM PLAN
+          =========================
 
-      - name: Login to Azure
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          Environment: $ENVIRONMENT
+          VM Size: $VM_SIZE
+          Region: $REGION
+          Public IP: $PUBLIC_IP
 
-      - name: Terraform Init
-        run: terraform init
+          Tags:
+          Owner: $OWNER
+          CostCenter: $COST_CENTER
+          ManagedBy: Terraform
 
-      - name: Terraform Plan
-        run: terraform plan -out=tfplan
+          Planned Changes:
+          + Create Virtual Network
+          + Create Subnet
+          + Create Network Security Group
+          + Create Network Interface
+          + Create Linux Virtual Machine
 
-      - name: Upload Plan
+          Plan: 5 resources to add
+          0 resources to change
+          0 resources to destroy
+
+          SIMULATION ONLY - NO REAL RESOURCES
+          EOF
+
+          cat deployment-plan.txt
+
+      - name: Upload Plan Report
         uses: actions/upload-artifact@v4
         with:
-          name: terraform-plan
-          path: tfplan
+          name: terraform-deployment-plan
+          path: deployment-plan.txt
           retention-days: 1
 
-  apply:
-    name: Terraform Apply
-    needs: plan
+  terraform-apply:
+    name: Terraform Apply Simulation
+    needs: terraform-plan
     runs-on: ubuntu-latest
 
-    environment: production
-
-    permissions:
-      contents: read
-      id-token: write
+    environment: ${{ inputs.environment }}
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Install Terraform
-        uses: hashicorp/setup-terraform@v3
-
-      - name: Login to Azure
-        uses: azure/login@v2
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Terraform Init
-        run: terraform init
-
-      - name: Download Plan
+      - name: Download Plan Report
         uses: actions/download-artifact@v4
         with:
-          name: terraform-plan
+          name: terraform-deployment-plan
 
-      - name: Terraform Apply
-        run: terraform apply -auto-approve tfplan
+      - name: Review Approved Plan
+        run: |
+          echo "=================================="
+          echo "APPROVED DEPLOYMENT PLAN"
+          echo "=================================="
+          cat deployment-plan.txt
+
+      - name: Simulate Infrastructure Deployment
+        run: |
+          echo "Starting simulated deployment..."
+
+          for resource in \
+            "Virtual Network" \
+            "Subnet" \
+            "Network Security Group" \
+            "Network Interface" \
+            "Linux Virtual Machine"
+          do
+            echo "Creating $resource ..."
+            sleep 2
+            echo "$resource created successfully"
+          done
+
+          echo "=================================="
+          echo "DEPLOYMENT COMPLETED SUCCESSFULLY"
+          echo "=================================="
+          echo "This was a simulation. No Azure resources were created."
