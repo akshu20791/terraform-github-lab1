@@ -1,0 +1,223 @@
+
+name: Enterprise Terraform CI-CD Simulation
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Select deployment environment
+        type: choice
+        options:
+          - development
+          - testing
+          - production
+        required: true
+
+      vm_size:
+        description: Select VM size
+        type: choice
+        options:
+          - Standard_B2s
+          - Standard_D2s_v5
+          - Standard_E4s_v5
+        required: true
+
+      region:
+        description: Select Azure region
+        type: choice
+        options:
+          - eastus
+          - centralus
+          - westus
+        required: true
+
+      public_ip:
+        description: Should the VM have a public IP?
+        type: choice
+        options:
+          - "no"
+          - "yes"
+        required: true
+
+      owner:
+        description: Resource owner
+        type: string
+        required: true
+
+      cost_center:
+        description: Cost center
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+
+  validate-policy:
+    name: Validation and Policy Checks
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Display Deployment Request
+        run: |
+          echo "=================================="
+          echo "DEPLOYMENT REQUEST"
+          echo "=================================="
+          echo "Environment: $ENVIRONMENT"
+          echo "VM Size: $VM_SIZE"
+          echo "Region: $REGION"
+          echo "Public IP: $PUBLIC_IP"
+          echo "Owner: $OWNER"
+          echo "Cost Center: $COST_CENTER"
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          VM_SIZE: ${{ inputs.vm_size }}
+          REGION: ${{ inputs.region }}
+          PUBLIC_IP: ${{ inputs.public_ip }}
+          OWNER: ${{ inputs.owner }}
+          COST_CENTER: ${{ inputs.cost_center }}
+
+      - name: Validate Required Tags
+        env:
+          OWNER: ${{ inputs.owner }}
+          COST_CENTER: ${{ inputs.cost_center }}
+        run: |
+          if [[ -z "$OWNER" || -z "$COST_CENTER" ]]; then
+            echo "ERROR: Owner and Cost Center tags are mandatory"
+            exit 1
+          fi
+
+          echo "Required tag validation passed"
+
+      - name: Enforce VM Size Policy
+        env:
+          VM_SIZE: ${{ inputs.vm_size }}
+        run: |
+          case "$VM_SIZE" in
+            Standard_B2s|Standard_D2s_v5)
+              echo "VM size policy passed"
+              ;;
+            *)
+              echo "POLICY DENIED: VM size is not approved"
+              exit 1
+              ;;
+          esac
+
+      - name: Enforce Region Policy
+        env:
+          REGION: ${{ inputs.region }}
+        run: |
+          if [[ "$REGION" != "eastus" && "$REGION" != "centralus" ]]; then
+            echo "POLICY DENIED: Region is not approved"
+            exit 1
+          fi
+
+          echo "Region policy passed"
+
+      - name: Production Security Policy
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          PUBLIC_IP: ${{ inputs.public_ip }}
+        run: |
+          if [[ "$ENVIRONMENT" == "production" && "$PUBLIC_IP" == "yes" ]]; then
+            echo "POLICY DENIED: Public IP is not allowed in Production"
+            exit 1
+          fi
+
+          echo "Production security policy passed"
+
+  terraform-plan:
+    name: Terraform Plan Simulation
+    needs: validate-policy
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Generate Deployment Plan
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          VM_SIZE: ${{ inputs.vm_size }}
+          REGION: ${{ inputs.region }}
+          PUBLIC_IP: ${{ inputs.public_ip }}
+          OWNER: ${{ inputs.owner }}
+          COST_CENTER: ${{ inputs.cost_center }}
+        run: |
+          echo "Generating simulated Terraform plan..."
+
+          cat > deployment-plan.txt <<EOF
+          ENTERPRISE TERRAFORM PLAN
+          =========================
+
+          Environment: $ENVIRONMENT
+          VM Size: $VM_SIZE
+          Region: $REGION
+          Public IP: $PUBLIC_IP
+
+          Tags:
+          Owner: $OWNER
+          CostCenter: $COST_CENTER
+          ManagedBy: Terraform
+
+          Planned Changes:
+          + Create Virtual Network
+          + Create Subnet
+          + Create Network Security Group
+          + Create Network Interface
+          + Create Linux Virtual Machine
+
+          Plan: 5 resources to add
+          0 resources to change
+          0 resources to destroy
+
+          SIMULATION ONLY - NO REAL RESOURCES
+          EOF
+
+          cat deployment-plan.txt
+
+      - name: Upload Plan Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-deployment-plan
+          path: deployment-plan.txt
+          retention-days: 1
+
+  terraform-apply:
+    name: Terraform Apply Simulation
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+
+    environment: ${{ inputs.environment }}
+
+    steps:
+      - name: Download Plan Report
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-deployment-plan
+
+      - name: Review Approved Plan
+        run: |
+          echo "=================================="
+          echo "APPROVED DEPLOYMENT PLAN"
+          echo "=================================="
+          cat deployment-plan.txt
+
+      - name: Simulate Infrastructure Deployment
+        run: |
+          echo "Starting simulated deployment..."
+
+          for resource in \
+            "Virtual Network" \
+            "Subnet" \
+            "Network Security Group" \
+            "Network Interface" \
+            "Linux Virtual Machine"
+          do
+            echo "Creating $resource ..."
+            sleep 2
+            echo "$resource created successfully"
+          done
+
+          echo "=================================="
+          echo "DEPLOYMENT COMPLETED SUCCESSFULLY"
+          echo "=================================="
+          echo "This was a simulation. No Azure resources were created."
